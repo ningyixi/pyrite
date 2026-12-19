@@ -3480,6 +3480,14 @@ A QA result says a check passed, or a fix landed, only when that check ran or
 that write returned (#795). This applies to `pyrite qa assess`, `pyrite ci`,
 `pyrite qa fix` and MCP `kb_qa_assess`.
 
+**Structural schema versions.** `pyrite qa validate` reports
+`rule: invalid_schema_version` with `severity: error` and
+`field: _schema_version` when that frontmatter value is present but is not
+an integer, or is a boolean. The message names the entry file and the written
+value. Like `pyrite schema migrate`, QA does not coerce values such as `"2"`
+or `2.9`; when the version is invalid, versioned schema validation is
+skipped for that entry, and QA does not change the file.
+
 **Tiers.** QA runs tier 1 (structural and deterministic rubric checks) and
 tier 2 (tier 1 plus the judgment-only rubric items, judged by the configured
 model). Any other tier is refused with `INVALID_TIER` (on CLI `ci` and `qa assess`,

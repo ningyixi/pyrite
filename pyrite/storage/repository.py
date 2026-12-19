@@ -43,6 +43,7 @@ from ..models.core_types import (
     read_entry_id,
 )
 from ..schema import CORE_TYPES, expand_subdirectory_template
+from ..schema.version import read_schema_version
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT
 from ..utils.frontmatter import (
@@ -612,7 +613,12 @@ class KBRepository:
         if not type_schema or type_schema.version == 0:
             return fm
 
-        entry_sv = int(fm.get("_schema_version", 0))
+        try:
+            entry_sv = read_schema_version(fm)
+        except ValidationError:
+            # Leave the file's version as written for QA. An in-memory
+            # migration must not use a version the explicit migrate rejects.
+            return fm
         if entry_sv >= type_schema.version:
             return fm
 

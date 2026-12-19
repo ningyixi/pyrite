@@ -39,6 +39,7 @@ from ..plugins.registry import get_registry
 from ..schema import validate_date, validate_importance
 from ..schema.core_types import SYSTEM_INTENT, resolve_type_metadata, settled_statuses
 from ..schema.validators import metadata_shape_warning
+from ..schema.version import read_schema_version
 from ..storage import effective_status
 from ..storage.backends.base_backend import kb_names_clause
 from ..storage.database import PyriteDB
@@ -1564,7 +1565,10 @@ class QAService:
         schema = kb_config.kb_schema
         entry_type = entry.get("entry_type", "")
 
-        fields, schema_version = _validation_fields(entry, source)
+        inputs = _validation_fields(entry, source)
+        if inputs is None:
+            return
+        fields, schema_version = inputs
 
         result = schema.validate_entry(
             entry_type,
@@ -1742,6 +1746,19 @@ class QAService:
                     }
                 )
             if entry._source_frontmatter is not None:
+                try:
+                    read_schema_version(entry._source_frontmatter)
+                except ValidationError as exc:
+                    issues.append(
+                        {
+                            "entry_id": entry.id,
+                            "kb_name": kb_name,
+                            "rule": "invalid_schema_version",
+                            "severity": "error",
+                            "field": "_schema_version",
+                            "message": f"{shown}: {exc}",
+                        }
+                    )
                 if warning := metadata_shape_warning(entry._source_frontmatter.get("metadata")):
                     issues.append(
                         {
@@ -2082,7 +2099,8 @@ class QAService:
             return
         emitted = entry.to_frontmatter()
         for key, value in kept.items():
-            if key not in RESERVED_FIELD_NAMES:
+            if key not in RESERVED_FIELD_NAMES or key == "_schema_version":
+                # A bad schema version has its own file-value finding.
                 continue
             if key == "importance" and not isinstance(value, (dict, list, tuple, set)):
                 # A scalar importance has its own rule, `importance_range`
@@ -2147,7 +2165,10 @@ class QAService:
         for row in rows:
             entry = dict(row)
             entry_type = entry.get("entry_type", "")
-            fields, schema_version = _validation_fields(entry, sources.get(entry["id"]))
+            inputs = _validation_fields(entry, sources.get(entry["id"]))
+            if inputs is None:
+                continue
+            fields, schema_version = inputs
 
             result = schema.validate_entry(
                 entry_type,
@@ -2899,8 +2920,8 @@ def _schema_violation_issue(
 
 def _validation_fields(
     entry: dict[str, Any], source: dict[str, Any] | None = None
-) -> tuple[dict[str, Any], int]:
-    """The fields a schema validates for an index row, and its schema version.
+) -> tuple[dict[str, Any], int] | None:
+    """Schema validation inputs, or None for an invalid version.
 
     The row's own columns, then the custom fields kept in the metadata JSON
     (writing_type, source_type...), which the validator needs to check
@@ -2920,7 +2941,12 @@ def _validation_fields(
     for k in _TYPED_COLUMNS:
         if source is not None and source.get(k) is not None:
             fields[k] = source[k]
-    schema_version = int(meta_dict.get("_schema_version", 0))
+    try:
+        schema_version = read_schema_version(source if source is not None else meta_dict)
+    except ValidationError:
+        # The file-value pass owns the finding. Do not validate against a
+        # made-up or index-coerced version for a file with an invalid one.
+        return None
     for k, v in meta_dict.items():
         if k not in fields and k != "_schema_version" and v is not None:
             fields[k] = v
